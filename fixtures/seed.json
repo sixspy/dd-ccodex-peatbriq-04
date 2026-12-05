@@ -7,6 +7,12 @@
       "role_code": "briquer"
     },
     {
+      "login_name": "briquer2",
+      "pass_hash": "8b1b129093607118716cd9d0ce289b04034a018f531dce1551a86201b8b79da0",
+      "display": "压砖副工长",
+      "role_code": "briquer"
+    },
+    {
       "login_name": "viewer",
       "pass_hash": "8b1b129093607118716cd9d0ce289b04034a018f531dce1551a86201b8b79da0",
       "display": "巡察",

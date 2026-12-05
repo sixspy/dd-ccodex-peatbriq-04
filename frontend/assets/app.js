@@ -51,7 +51,7 @@
         <div class="card"><h2>晾晒架次</h2><div class="stat">${dash.dry.open_racks}</div>
           <span class="muted">进行中 / 共 ${dash.dry.rack_total} 架</span></div>
         <div class="card"><h2>压砖机次</h2><div class="stat">${dash.press.batched_count}</div>
-          <span class="muted">已结批</span></div>
+          <span class="muted">已结批 · 配比封印 ${dash.ratio.sealed_count} 点</span></div>
         <div class="card"><h2>垛场余吨</h2><div class="stat">${dash.stack.remain_tons_total}</div>
           <span class="muted">垛位 ${dash.stack.stack_count}</span></div>
         <div class="card"><h2>累计发运</h2><div class="stat">${dash.ship.shipped_tons}</div>
@@ -274,7 +274,7 @@
       </div>
       <div class="card">
         <h2>结批</h2>
-        <p class="muted">须先录入实际砖数，再点结批。未结批禁止正式热值证。</p>
+        <p class="muted">须先录入实际砖数，再点结批。结批同时在同事务内封印压砖配比点；未结批禁止正式热值证。</p>
         <div id="shift-ops"></div>
       </div>
       <div class="card">
@@ -339,6 +339,178 @@
         flash(e.message, "err");
       }
     };
+  }
+
+  async function renderRatio() {
+    const [shifts, board, sealBoard] = await Promise.all([
+      API.get("/api/shifts"),
+      API.get("/api/ratio-points"),
+      API.get("/api/ratio-seals"),
+    ]);
+    const points = board.points || [];
+    const openShifts = shifts.filter((s) => !s.batched);
+    const pct = (v) => `<td>${Number(v ?? 0).toFixed(1)}</td>`;
+
+    main.innerHTML = `
+      <div class="card">
+        <h2>新建压砖配比点</h2>
+        <p class="muted">泥炭 / 砂 / 粘结剂须合计 100%。机次结批后配比点封印为只读快照，任何手改在服务端直接失败。</p>
+        ${
+          openShifts.length
+            ? `<form class="inline" id="form-ratio">
+          <label>机次<select name="shift_id">${openShifts
+            .map((s) => `<option value="${s.id}">${s.shift_code}</option>`)
+            .join("")}</select></label>
+          <label>点号<input name="point_code" required placeholder="RP-001" /></label>
+          <label>名称<input name="label" placeholder="压砖配比点甲" /></label>
+          <label>泥炭%<input name="peat_pct" type="number" step="0.1" value="62" required /></label>
+          <label>砂%<input name="sand_pct" type="number" step="0.1" value="30" required /></label>
+          <label>粘结剂%<input name="binder_pct" type="number" step="0.1" value="8" required /></label>
+          <label>目标含水%<input name="moisture_target_pct" type="number" step="0.1" value="28" required /></label>
+          <button type="submit">建配比点</button>
+        </form>`
+            : "<p class='muted'>当前无未结批机次，配比点不可新建。</p>"
+        }
+      </div>
+      <div class="card">
+        <h2>配比点一览</h2>
+        <p class="muted">已封印 ${board.sealed_count} 点 · 可改 ${board.editable_count} 点。可改标记以服务端 editable 为准。</p>
+        ${
+          points.length
+            ? `<table class="data"><thead><tr><th>点号</th><th>机次</th><th>版本</th>
+            <th>泥炭%</th><th>砂%</th><th>粘结剂%</th><th>目标含水%</th><th>状态</th><th></th></tr></thead><tbody>
+            ${points
+              .map(
+                (p) => `<tr>
+              <td>${p.point_code}</td><td>${p.shift_code}</td><td>v${p.version}</td>
+              ${pct(p.peat_pct)}${pct(p.sand_pct)}${pct(p.binder_pct)}${pct(p.moisture_target_pct)}
+              <td>${
+                p.editable
+                  ? "<span class='badge warn'>可改</span>"
+                  : `<span class='badge ok'>只读 · ${p.seal_token || "已封印"}</span>`
+              }</td>
+              <td><button class="secondary" data-point="${p.id}">详情</button></td>
+            </tr>`
+              )
+              .join("")}
+            </tbody></table>`
+            : "<p class='muted'>暂无配比点</p>"
+        }
+      </div>
+      <div class="card">
+        <h2>配比点详情</h2>
+        <div id="ratio-detail"><p class="muted">点选上方「详情」查看版本与改点入口。</p></div>
+      </div>
+      <div class="card">
+        <h2>结批封印快照</h2>
+        ${
+          sealBoard.seals && sealBoard.seals.length
+            ? tableFrom(sealBoard.seals, [
+                { key: "shift_code", label: "机次" },
+                { key: "batch_token", label: "封印" },
+                { key: "point_count", label: "配比点数" },
+                { key: "sealed_at", label: "封印时间" },
+                {
+                  key: "readonly",
+                  label: "口径",
+                  fmt: () => "<span class='badge ok'>只读快照</span>",
+                },
+              ])
+            : "<p class='muted'>尚无结批封印快照</p>"
+        }
+      </div>`;
+
+    if (openShifts.length) {
+      document.getElementById("form-ratio").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(ev.target);
+        try {
+          await API.post("/api/ratio-points", {
+            shift_id: parseInt(fd.get("shift_id"), 10),
+            point_code: fd.get("point_code"),
+            label: fd.get("label") || "",
+            peat_pct: parseFloat(fd.get("peat_pct")),
+            sand_pct: parseFloat(fd.get("sand_pct")),
+            binder_pct: parseFloat(fd.get("binder_pct")),
+            moisture_target_pct: parseFloat(fd.get("moisture_target_pct")),
+          });
+          flash("配比点已生效", "ok");
+          renderRatio();
+        } catch (e) {
+          flash(e.message, "err");
+        }
+      };
+    }
+
+    const detailBox = document.getElementById("ratio-detail");
+    let currentDetail = null;
+    const showDetail = async (id) => {
+      try {
+        currentDetail = await API.get(`/api/ratio-points/${id}`);
+      } catch (e) {
+        flash(e.message, "err");
+        return;
+      }
+      const d = currentDetail;
+      const p = d.point;
+      const sealed = d.can_edit === false || p.editable === false;
+      const vLabel = d.versions.length ? `v${d.versions.length}` : `v${p.version}`;
+      detailBox.innerHTML = `
+        <p><strong>${p.point_code}</strong> · ${p.shift_code} · 当前 ${vLabel}
+          ${
+            sealed
+              ? `<span class="badge ok">只读快照 ${p.seal_token || ""}</span>`
+              : "<span class='badge warn'>可改</span>"
+          }</p>
+        <p class="muted">${sealed ? "机次已结批封印，正式配比栏无批准不得变；手改请求将被服务端拒绝。" : "机次未结批，改点须写明原因，并按期望版本提交；同一时刻仅一名工长可落新版本。"}</p>
+        <table class="data"><thead><tr><th>版本</th><th>泥炭%</th><th>砂%</th><th>粘结剂%</th><th>目标含水%</th><th>状态</th><th>原因</th><th>工长</th></tr></thead><tbody>
+          ${d.versions
+            .map(
+              (v) => `<tr><td>v${v.version}</td>${pct(v.peat_pct)}${pct(v.sand_pct)}${pct(
+                v.binder_pct
+              )}${pct(v.moisture_target_pct)}<td>${v.formal ? "正式" : "已替"}</td><td>${
+                v.reason || "—"
+              }</td><td>${v.operator || ""}</td></tr>`
+            )
+            .join("")}
+        </tbody></table>
+        ${
+          sealed
+            ? "<p class='muted'>手改入口不渲染：封印后无可提交表单。</p>"
+            : `<form class="inline" id="form-change">
+          <label>泥炭%<input name="peat_pct" type="number" step="0.1" value="${p.peat_pct}" required /></label>
+          <label>砂%<input name="sand_pct" type="number" step="0.1" value="${p.sand_pct}" required /></label>
+          <label>粘结剂%<input name="binder_pct" type="number" step="0.1" value="${p.binder_pct}" required /></label>
+          <label>目标含水%<input name="moisture_target_pct" type="number" step="0.1" value="${p.moisture_target_pct}" required /></label>
+          <label>原因<input name="reason" required placeholder="含水偏高调砂" /></label>
+          <button type="submit">提交改点 v${d.versions.length + 1}</button>
+        </form>`
+        }`;
+      const form = document.getElementById("form-change");
+      if (form) {
+        form.onsubmit = async (ev) => {
+          ev.preventDefault();
+          const fd = new FormData(ev.target);
+          try {
+            await API.patch(`/api/ratio-points/${p.id}`, {
+              peat_pct: parseFloat(fd.get("peat_pct")),
+              sand_pct: parseFloat(fd.get("sand_pct")),
+              binder_pct: parseFloat(fd.get("binder_pct")),
+              moisture_target_pct: parseFloat(fd.get("moisture_target_pct")),
+              reason: fd.get("reason"),
+              expected_version: p.version,
+            });
+            flash("配比点已改并落新版本", "ok");
+            renderRatio();
+          } catch (e) {
+            flash(e.message, "err");
+          }
+        };
+      }
+    };
+    main.querySelectorAll("[data-point]").forEach((b) => {
+      b.onclick = () => showDetail(parseInt(b.dataset.point, 10));
+    });
   }
 
   async function renderCalorific() {
@@ -577,6 +749,7 @@
     cut: renderCut,
     dry: renderDry,
     press: renderPress,
+    ratio: renderRatio,
     calorific: renderCalorific,
     stack: renderStack,
     ship: renderShip,

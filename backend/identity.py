@@ -14,18 +14,27 @@ def hash_pass(raw: str) -> str:
     return hashlib.sha256(("peatbriq|" + raw).encode("utf-8")).hexdigest()
 
 
+DEMO_STAFF = (
+    ("briquer", "peat-demo", "压砖工长", "briquer"),
+    ("briquer2", "peat-demo", "压砖副工长", "briquer"),
+    ("viewer", "peat-demo", "巡察", "viewer"),
+)
+
+
 def ensure_demo_staff(conn) -> None:
-    if store.fetchone(conn, "SELECT id FROM staff_accounts WHERE login_name=?", ("briquer",)):
-        return
-    conn.execute(
-        "INSERT INTO staff_accounts(login_name, pass_hash, display, role_code) VALUES (?,?,?,?)",
-        ("briquer", hash_pass("peat-demo"), "压砖工长", "briquer"),
-    )
-    conn.execute(
-        "INSERT INTO staff_accounts(login_name, pass_hash, display, role_code) VALUES (?,?,?,?)",
-        ("viewer", hash_pass("peat-demo"), "巡察", "viewer"),
-    )
-    conn.commit()
+    wrote = False
+    for login_name, password, display, role_code in DEMO_STAFF:
+        if store.fetchone(
+            conn, "SELECT id FROM staff_accounts WHERE login_name=?", (login_name,)
+        ):
+            continue
+        conn.execute(
+            "INSERT INTO staff_accounts(login_name, pass_hash, display, role_code) VALUES (?,?,?,?)",
+            (login_name, hash_pass(password), display, role_code),
+        )
+        wrote = True
+    if wrote:
+        conn.commit()
 
 
 def login(conn, login_name: str, password: str) -> dict[str, Any]:

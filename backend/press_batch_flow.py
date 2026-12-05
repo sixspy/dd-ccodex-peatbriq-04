@@ -131,8 +131,14 @@ def close_batch(conn, shift_id: int, actor: str) -> dict:
 
     lock_name = f"shift:{shift_id}"
     acquire(conn, lock_name, actor)
+    ratio_lock = f"ratio:{shift_id}"
+    ratio_held = False
     try:
         require_holder(conn, lock_name, actor)
+        # 结批封印也走「结批配比锁」，与手改配比点同一争用面：
+        # 先到者胜，后来者要么在封印后看到 batched 直接失败，要么让结批落败重试。
+        acquire(conn, ratio_lock, actor)
+        ratio_held = True
         now = datetime.now(timezone.utc).isoformat()
         token = secrets.token_hex(8)
         conn.execute(
@@ -144,10 +150,21 @@ def close_batch(conn, shift_id: int, actor: str) -> dict:
             "UPDATE press_machines SET status='空闲', updated_at=? WHERE id=?",
             (now, shift["machine_id"]),
         )
+        # 甲写法：结批封印与配比点只读快照在同一事务内固化。
+        from backend import ratio_flow
+
+        ratio_flow.seal_shift_ratios(
+            conn, shift_id=shift_id, batch_token=token, actor=actor, now=now
+        )
         store.write_journal(conn, actor, "shift.batch", f"shift:{shift_id}", {"token": token})
         conn.commit()
         return get_shift(conn, shift_id)
+    except BaseException:
+        conn.rollback()
+        raise
     finally:
+        if ratio_held:
+            release(conn, ratio_lock, actor)
         release(conn, lock_name, actor)
 
 

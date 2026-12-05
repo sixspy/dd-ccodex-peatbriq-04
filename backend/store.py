@@ -177,6 +177,40 @@ CREATE TABLE IF NOT EXISTS ship_dispatches (
   operator TEXT DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS ratio_points (
+  id INTEGER PRIMARY KEY,
+  shift_id INTEGER NOT NULL REFERENCES press_shifts(id),
+  point_code TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 1,
+  supersedes_id INTEGER REFERENCES ratio_points(id),
+  superseded_by INTEGER,
+  formal INTEGER NOT NULL DEFAULT 1,
+  peat_pct REAL NOT NULL,
+  sand_pct REAL NOT NULL,
+  binder_pct REAL NOT NULL,
+  moisture_target_pct REAL NOT NULL,
+  sealed INTEGER NOT NULL DEFAULT 0,
+  seal_token TEXT DEFAULT '',
+  sealed_at TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT '生效',
+  reason TEXT DEFAULT '',
+  operator TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  UNIQUE(shift_id, point_code, version)
+);
+
+CREATE TABLE IF NOT EXISTS ratio_seal_snapshots (
+  id INTEGER PRIMARY KEY,
+  shift_id INTEGER NOT NULL UNIQUE REFERENCES press_shifts(id),
+  batch_token TEXT NOT NULL,
+  sealed_at TEXT NOT NULL,
+  point_count INTEGER NOT NULL DEFAULT 0,
+  payload TEXT NOT NULL,
+  operator TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS mutex_holders (
   lock_name TEXT PRIMARY KEY,
   holder TEXT NOT NULL,

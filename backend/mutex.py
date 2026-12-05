@@ -8,37 +8,54 @@ from fastapi import HTTPException
 from backend import store
 
 
-def acquire(conn, lock_name: str, actor: str, ttl_seconds: int = 120) -> dict:
-    now = datetime.now(timezone.utc)
-    held = store.fetchone(conn, "SELECT * FROM mutex_holders WHERE lock_name=?", (lock_name,))
-    if held and held["holder"] != actor:
-        exp = held.get("expires_at")
-        if exp and datetime.fromisoformat(exp) > now:
-            conn.execute(
-                "INSERT INTO mutex_traces(lock_name, actor, outcome, created_at) VALUES (?,?,?,?)",
-                (lock_name, actor, "lost", now.isoformat()),
-            )
-            conn.commit()
-            raise HTTPException(status_code=409, detail="互斥锁被占用")
-    gen = (int(held["generation"]) + 1) if held else 1
-    expires = (now + timedelta(seconds=ttl_seconds)).isoformat()
-    conn.execute(
-        """
-        INSERT INTO mutex_holders(lock_name, holder, generation, expires_at)
-        VALUES (?,?,?,?)
-        ON CONFLICT(lock_name) DO UPDATE SET
-          holder=excluded.holder,
-          generation=excluded.generation,
-          expires_at=excluded.expires_at
-        """,
-        (lock_name, actor, gen, expires),
-    )
+def _trace(conn, lock_name: str, actor: str, outcome: str, now: datetime) -> None:
     conn.execute(
         "INSERT INTO mutex_traces(lock_name, actor, outcome, created_at) VALUES (?,?,?,?)",
-        (lock_name, actor, "won", now.isoformat()),
+        (lock_name, actor, outcome, now.isoformat()),
     )
     conn.commit()
-    return {"lock_name": lock_name, "holder": actor, "generation": gen, "expires_at": expires}
+
+
+def acquire(conn, lock_name: str, actor: str, ttl_seconds: int = 120) -> dict:
+    """原子抢占：同一名额同一时刻只有一名持锁人，落败方只留痕迹。
+
+    用条件 UPDATE / INSERT OR IGNORE 而不是「先读后写」，避免两名工班在并发首抢时
+    都判断锁为空、都写入抢占成功（双成）。
+    """
+    now = datetime.now(timezone.utc)
+    expires = (now + timedelta(seconds=ttl_seconds)).isoformat()
+
+    # 已有持锁行：仅当「仍是本人」或「已过 TTL 可抢占」时原子续持/易主。
+    cur = conn.execute(
+        """
+        UPDATE mutex_holders
+        SET holder=?, generation=generation+1, expires_at=?
+        WHERE lock_name=? AND (holder=? OR expires_at <= ?)
+        """,
+        (actor, expires, lock_name, actor, now.isoformat()),
+    )
+    if cur.rowcount:
+        conn.commit()
+        won = store.fetchone(conn, "SELECT * FROM mutex_holders WHERE lock_name=?", (lock_name,))
+        _trace(conn, lock_name, actor, "won", now)
+        return dict(won)
+
+    # 无持锁行（或首抢时被他人抢先）：尝试独占插入。
+    ins = conn.execute(
+        """
+        INSERT OR IGNORE INTO mutex_holders(lock_name, holder, generation, expires_at)
+        VALUES (?,?,1,?)
+        """,
+        (lock_name, actor, expires),
+    )
+    conn.commit()
+    if ins.rowcount == 1:
+        won = store.fetchone(conn, "SELECT * FROM mutex_holders WHERE lock_name=?", (lock_name,))
+        _trace(conn, lock_name, actor, "won", now)
+        return dict(won)
+
+    _trace(conn, lock_name, actor, "lost", now)
+    raise HTTPException(status_code=409, detail="互斥锁被占用")
 
 
 def release(conn, lock_name: str, actor: str) -> dict:

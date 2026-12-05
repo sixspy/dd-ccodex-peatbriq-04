@@ -19,6 +19,7 @@ from backend import (
     peat_rules,
     policy,
     press_batch_flow,
+    ratio_flow,
     ship_flow,
     stack_flow,
     store,
@@ -121,6 +122,7 @@ def api_dashboard(authorization: str | None = Header(default=None)):
         "cut": cut_flow.cut_board(conn),
         "dry": dry_flow.dry_board(conn),
         "press": press_batch_flow.press_board(conn),
+        "ratio": ratio_flow.ratio_board(conn),
         "calorific": calorific_flow.calorific_board(conn),
         "stack": stack_flow.stack_board(conn),
         "ship": ship_flow.ship_board(conn),
@@ -383,6 +385,95 @@ def api_batch(shift_id: int, authorization: str | None = Header(default=None)):
     user = actor_from(authorization, write=True)
     try:
         return press_batch_flow.close_batch(db(), shift_id, user["login_name"])
+    except Exception as e:
+        raise map_err(e) from e
+
+
+# ---------- ratio points ----------
+class RatioBody(BaseModel):
+    shift_id: int
+    point_code: str
+    label: str = ""
+    peat_pct: float
+    sand_pct: float
+    binder_pct: float
+    moisture_target_pct: float
+
+
+class RatioChangeBody(BaseModel):
+    peat_pct: float | None = None
+    sand_pct: float | None = None
+    binder_pct: float | None = None
+    moisture_target_pct: float | None = None
+    reason: str = ""
+    expected_version: int | None = None
+
+
+@app.get("/api/ratio-points")
+def api_ratio_points(
+    authorization: str | None = Header(default=None),
+    shift_id: int | None = None,
+):
+    actor_from(authorization)
+    points = ratio_flow.list_points(db(), shift_id)
+    return {
+        "points": points,
+        "shift_id": shift_id,
+        "any_editable": any(p["editable"] for p in points),
+    }
+
+
+@app.get("/api/ratio-points/{point_id}")
+def api_ratio_point(point_id: int, authorization: str | None = Header(default=None)):
+    actor_from(authorization)
+    try:
+        return ratio_flow.ratio_detail(db(), point_id)
+    except Exception as e:
+        raise map_err(e) from e
+
+
+@app.get("/api/ratio-seals")
+def api_ratio_seals(authorization: str | None = Header(default=None)):
+    actor_from(authorization)
+    return {"seals": ratio_flow.list_seals(db()), "readonly": True}
+
+
+@app.post("/api/ratio-points")
+def api_create_ratio_point(
+    body: RatioBody, authorization: str | None = Header(default=None)
+):
+    user = actor_from(authorization, write=True)
+    try:
+        return {
+            "point": ratio_flow.create_ratio_point(
+                db(),
+                shift_id=body.shift_id,
+                point_code=body.point_code,
+                label=body.label,
+                proportions=body.model_dump(),
+                actor=user["login_name"],
+            )
+        }
+    except Exception as e:
+        raise map_err(e) from e
+
+
+@app.patch("/api/ratio-points/{point_id}")
+def api_change_ratio_point(
+    point_id: int, body: RatioChangeBody, authorization: str | None = Header(default=None)
+):
+    user = actor_from(authorization, write=True)
+    try:
+        return {
+            "point": ratio_flow.change_ratio_point(
+                db(),
+                point_id=point_id,
+                proportions=body.model_dump(),
+                reason=body.reason,
+                actor=user["login_name"],
+                expected_version=body.expected_version,
+            )
+        }
     except Exception as e:
         raise map_err(e) from e
 

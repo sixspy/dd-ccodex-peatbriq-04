@@ -24,6 +24,14 @@ def assert_shift_batched(shift: dict) -> None:
         raise PolicyError("压砖机次未结批，禁止出具正式热值证")
 
 
+def assert_ratio_editable(shift: dict) -> None:
+    """机次结批后禁手改压砖配比点（甲写法：封印后服务端直接失败）。"""
+    if shift.get("batched"):
+        raise PolicyError(
+            f"机次已结批（封印 {shift.get('batch_token') or '—'}），禁止手改压砖配比点"
+        )
+
+
 def assert_formal_cert(cert: dict) -> None:
     if cert.get("is_shadow") or cert.get("status") != "正式":
         raise PolicyError("须绑定正式合格热值证方可发运扣垛吨")
@@ -64,12 +72,17 @@ def handbook_blocks() -> list[dict]:
             "body": "压砖机次结批戳记后，才允许出正式热值证。影子证仅供试算，不得用于垛入库或发运。",
         },
         {
+            "title": "压砖配比",
+            "body": "结批时配比点连只读快照同事务封印；封印后任何手改在服务端直接失败，不落新版本。"
+            "未封印时改点须写原因并按期望版本提交，同一时刻仅一名工长可落新版本。",
+        },
+        {
             "title": "垛码发运",
             "body": "垛入库须绑合格正式热值证。发运扣吨同时减少垛余吨与发运配额，禁止无证扣吨。",
         },
         {
             "title": "争用",
-            "body": "同一机次的结批与热值写口互斥。落败工班只记痕迹，不得覆盖正式证。",
+            "body": "同一机次的结批、配比改点与热值写口互斥。落败工班只记痕迹，不得覆盖正式栏。",
         },
     ]
     return base + list(HANDBOOK_APPEND)
